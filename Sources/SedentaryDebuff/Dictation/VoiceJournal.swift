@@ -2,7 +2,10 @@ import Foundation
 
 /// 语音日记：记录「激活状态」下语音转写并上屏/发送的那份文本（复用 DictationController
 /// 的上屏转写，不重复转写），以「[yyyy-MM-dd HH:mm:ss] 内容」的形式追加到
-/// ~/Desktop/语音日记/yyyy-MM-dd.txt，并同步累计今日转写字数与「节约时间」统计。
+/// ~/.debuff/语音日记/yyyy-MM-dd.txt，并同步累计今日转写字数与「节约时间」统计。
+///
+/// 旧版本写在 ~/Desktop/语音日记，启动时由 migrateLegacyJournalIfNeeded() 一次性搬到
+/// ~/.debuff 下，桌面不再留有数据。
 ///
 /// 非激活待命期不再喂音频做后台切段/转写——原先正是这条通路把环境杂音写进了日记；
 /// 现在只在激活状态产出内容，提交/收尾时由 commit(activeText:) 整段落盘。录音期间每段
@@ -15,6 +18,24 @@ final class VoiceJournal {
     private static let folderName = "语音日记"
     private static let fileDateFormat = "yyyy-MM-dd"
     private static let stampFormat = "yyyy-MM-dd HH:mm:ss"
+
+    /// 应用数据根目录：~/.debuff。语音日记等长期数据统一放这里，不占用桌面。
+    static let rootDirectory: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        .appendingPathComponent(".debuff", isDirectory: true)
+
+    /// 语音日记目录：~/.debuff/语音日记，每天一个 yyyy-MM-dd.txt。
+    static let journalDirectory: URL = rootDirectory
+        .appendingPathComponent(folderName, isDirectory: true)
+
+    /// 旧版本位置：桌面上的「语音日记」，仅用于启动时迁移。
+    private static let legacyJournalDirectory: URL = {
+        if let url = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first {
+            return url.appendingPathComponent(folderName, isDirectory: true)
+        }
+        return URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent("Desktop", isDirectory: true)
+            .appendingPathComponent(folderName, isDirectory: true)
+    }()
 
     private let fileDateFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -37,9 +58,23 @@ final class VoiceJournal {
 
     init(settings: DictationSettings) {
         self.settings = settings
-        // 启动即尝试恢复上次异常退出遗留的草稿（内部入队串行执行，不阻塞启动）。
+        // 启动即把桌面旧数据搬到 ~/.debuff（先迁移，草稿才能从新目录恢复）；
+        // 内部入队串行执行，不阻塞启动。
         workQueue.async { [weak self] in
+            self?.migrateLegacyJournalIfNeeded()
             self?.recoverDraftIfNeeded()
+        }
+    }
+
+    /// 确保日记目录存在，返回该目录（菜单「打开语音日记目录」用）。
+    @discardableResult
+    static func ensureJournalDirectory() -> URL? {
+        do {
+            try FileManager.default.createDirectory(at: journalDirectory, withIntermediateDirectories: true)
+            return journalDirectory
+        } catch {
+            CrashLog.write("[\(Date())] 语音日记建目录失败：\(error.localizedDescription)\n")
+            return nil
         }
     }
 
@@ -73,9 +108,7 @@ final class VoiceJournal {
     }
 
     private func draftURL() -> URL {
-        desktopDirectory()
-            .appendingPathComponent(Self.folderName, isDirectory: true)
-            .appendingPathComponent(Self.draftFileName)
+        Self.journalDirectory.appendingPathComponent(Self.draftFileName)
     }
 
     private func writeDraft(_ text: String) {
@@ -133,7 +166,7 @@ final class VoiceJournal {
         let now = Date()
         let day = fileDateFormatter.string(from: now)
         let stamp = stampFormatter.string(from: now)
-        let directory = desktopDirectory().appendingPathComponent(Self.folderName, isDirectory: true)
+        let directory = Self.journalDirectory
         let file = directory.appendingPathComponent("\(day).txt")
 
         do {
@@ -163,10 +196,88 @@ final class VoiceJournal {
         }
     }
 
-    private func desktopDirectory() -> URL {
-        if let url = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first {
-            return url
+    // MARK: - 旧数据迁移（桌面 → ~/.debuff）
+
+    /// 旧版本把语音日记写在 ~/Desktop/语音日记。启动时整体搬到 ~/.debuff/语音日记：
+    /// 同卷 move 只是重命名，几乎瞬时；目标目录已存在（迁移过一半/用户手工建过）时
+    /// 改成逐文件合并，同名文件把旧内容追加到末尾而不是覆盖；迁移完删掉放空的旧目录。
+    /// 全程在串行队列上执行，先于草稿恢复，避免草稿仍从桌面读取。
+    private func migrateLegacyJournalIfNeeded() {
+        let fm = FileManager.default
+        let legacy = Self.legacyJournalDirectory
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: legacy.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else { return }
+
+        let target = Self.journalDirectory
+        if !fm.fileExists(atPath: target.path) {
+            do {
+                try fm.createDirectory(at: Self.rootDirectory, withIntermediateDirectories: true)
+                try fm.moveItem(at: legacy, to: target)
+                CrashLog.write("[\(Date())] 语音日记已从桌面迁移到 \(target.path)\n")
+                return
+            } catch {
+                CrashLog.write("[\(Date())] 语音日记整体迁移失败，改为逐文件迁移：\(error.localizedDescription)\n")
+            }
         }
-        return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop", isDirectory: true)
+
+        let items = (try? fm.contentsOfDirectory(
+            at: legacy,
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey]
+        )) ?? []
+        var migrated = 0
+        for item in items where !item.lastPathComponent.hasPrefix(".") || item.lastPathComponent == Self.draftFileName {
+            do {
+                try fm.createDirectory(at: target, withIntermediateDirectories: true)
+                let destination = target.appendingPathComponent(item.lastPathComponent)
+                if fm.fileExists(atPath: destination.path) {
+                    try mergeFile(from: item, into: destination)
+                } else {
+                    try fm.moveItem(at: item, to: destination)
+                }
+                migrated += 1
+            } catch {
+                CrashLog.write("[\(Date())] 语音日记迁移失败（\(item.lastPathComponent)）：\(error.localizedDescription)\n")
+            }
+        }
+        removeLegacyDirectoryIfEmpty(legacy)
+        if migrated > 0 {
+            CrashLog.write("[\(Date())] 语音日记已逐文件迁移到 \(target.path)，共 \(migrated) 项\n")
+        }
+    }
+
+    /// 把 source 的内容追加到 destination 末尾：先补一个换行（避免两条记录粘在一行），
+    /// 再写入内容，最后删除 source。
+    private func mergeFile(from source: URL, into destination: URL) throws {
+        let incoming = try Data(contentsOf: source)
+        guard !incoming.isEmpty else {
+            try FileManager.default.removeItem(at: source)
+            return
+        }
+        let handle = try FileHandle(forWritingTo: destination)
+        defer { try? handle.close() }
+        let size = handle.seekToEndOfFile()
+        if size > 0 {
+            handle.seek(toFileOffset: size - 1)
+            let lastByte = handle.readData(ofLength: 1)
+            if lastByte != Data([0x0A]) {
+                handle.seekToEndOfFile()
+                handle.write(Data([0x0A]))
+            }
+        }
+        handle.write(incoming)
+        try FileManager.default.removeItem(at: source)
+    }
+
+    /// 旧目录里只剩 .DS_Store 之类的系统文件时一并删除，桌面不再留下空目录。
+    private func removeLegacyDirectoryIfEmpty(_ directory: URL) {
+        let fm = FileManager.default
+        let remaining = (try? fm.contentsOfDirectory(atPath: directory.path)) ?? []
+        guard remaining.allSatisfy({ $0.hasPrefix(".") }) else { return }
+        do {
+            try fm.removeItem(at: directory)
+        } catch {
+            CrashLog.write("[\(Date())] 清理旧语音日记目录失败：\(error.localizedDescription)\n")
+        }
     }
 }

@@ -202,7 +202,7 @@ final class DebuffStatusBarController: NSObject, NSMenuDelegate {
         let journalRow = checkmarkRow(
             title: journalToggleTitle,
             isOn: s.journalEnabled,
-            toolTip: "开启后，激活语音转写并上屏/发送的内容会逐条带「日期+时分秒」追加到桌面 语音日记/当天日期.txt；非激活待命不后台录音转写，杂音不进日记。纯指令词（over/发送/清空等）不入日记。下方的今日字数与累计节约统计始终跟随激活语音输入累计，与是否写入桌面文件无关。",
+            toolTip: "开启后，激活语音转写并上屏/发送的内容会逐条带「日期+时分秒」追加到 ~/.debuff/语音日记/当天日期.txt；非激活待命不后台录音转写，杂音不进日记。纯指令词（over/发送/清空等）不入日记。下方的今日字数与累计节约统计始终跟随激活语音输入累计，与是否写入日记文件无关。",
             action: #selector(toggleJournal(_:))
         )
         journalCheckbox = journalRow.button
@@ -214,6 +214,15 @@ final class DebuffStatusBarController: NSObject, NSMenuDelegate {
         itemJournalSavedTime = makeDisabled("")
         itemJournalSavedTime.toolTip = "按 \(Int(VoiceJournalStats.charsPerMinute)) 字/分钟的打字速度估算：转写 N 字 ≈ 节约 N/\(Int(VoiceJournalStats.charsPerMinute)) 分钟，历史语音输入折算的节约时间永久累计（满 \(VoiceJournalStats.workdayMinutes / 60) 小时记为 1 天）。"
         rootMenu.addItem(itemJournalSavedTime)
+
+        let openJournal = NSMenuItem(
+            title: "打开语音日记目录…",
+            action: #selector(openJournalDirectory),
+            keyEquivalent: ""
+        )
+        openJournal.target = self
+        openJournal.toolTip = "在访达中打开 \(VoiceJournal.journalDirectory.path)，当天文件为 yyyy-MM-dd.txt。"
+        rootMenu.addItem(openJournal)
 
         let settingsMenu = NSMenu()
 
@@ -373,7 +382,7 @@ final class DebuffStatusBarController: NSObject, NSMenuDelegate {
     }
 
     private var journalToggleTitle: String {
-        "语音日记：记录激活语音到桌面"
+        "语音日记：记录激活语音到 ~/.debuff"
     }
 
     private var journalTodayLine: String {
@@ -500,6 +509,11 @@ final class DebuffStatusBarController: NSObject, NSMenuDelegate {
     @objc private func toggleJournal(_ sender: NSButton) {
         services.dictation.settings.journalEnabled = sender.state == .on
         refreshDictationItems()
+    }
+
+    @objc private func openJournalDirectory() {
+        guard let directory = VoiceJournal.ensureJournalDirectory() else { return }
+        NSWorkspace.shared.open(directory)
     }
 
     @objc private func selectPause(_ sender: NSButton) {

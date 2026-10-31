@@ -151,7 +151,7 @@ While recording is active, the app holds a `PreventUserIdleDisplaySleep` power a
 
 **Never lose what you already said**
 
-- Every time a segment is transcribed, the whole uncommitted buffer is written to a draft file (`.pending-voice.txt` inside the journal folder). If the app crashes, is force-quit, or the machine loses power, the draft is appended to the voice journal on the next launch, so at most the final un-transcribed segment is lost.
+- Every time a segment is transcribed, the whole uncommitted buffer is written to a draft file (`.pending-voice.txt` inside the journal folder `~/.debuff/语音日记`). If the app crashes, is force-quit, or the machine loses power, the draft is appended to the voice journal on the next launch, so at most the final un-transcribed segment is lost.
 
 
 **STT service URL**
