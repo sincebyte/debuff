@@ -349,7 +349,7 @@ final class DictationWaveformPanel {
     }
 
     /// 切换悬浮窗风格：立即替换 SwiftUI 根视图并重设窗口尺寸，以旧面板的展开态中心为
-    /// 锚点，避免从 167pt 竖版切到 420pt 横版时整块面板跳到屏幕外。
+    /// 锚点，避免从 167pt 竖版切到 312pt 横版时整块面板跳到屏幕外。
     func setStyle(_ style: DictationSettings.PanelStyle) {
         guard style != currentStyle else { return }
         let oldWidth = expandedWidth
@@ -641,7 +641,7 @@ private final class DraggableContentView: NSView {
     private let edgeWidth: CGFloat = 12
     /// 是否允许右缘拖拽调宽（两种风格都允许，范围不同）。
     var allowsResize = true
-    /// 右缘拖拽的窗口宽度范围（竖版 35…400，经典 160…416 + 阴影留白）。
+    /// 右缘拖拽的窗口宽度范围（竖版 35…400，经典 160…312 + 阴影留白）。
     var resizeRange: ClosedRange<CGFloat> = waveformMinWidth...waveformMaxWidth
     /// 用户拖拽过程中实时回调窗口宽度；经典条用它同步「最大宽度」设置。
     var onResize: ((CGFloat) -> Void)?

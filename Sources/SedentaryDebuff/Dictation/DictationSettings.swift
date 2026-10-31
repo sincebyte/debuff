@@ -100,6 +100,7 @@ final class DictationSettings: ObservableObject {
 
     /// 经典横版胶囊的最大宽度（胶囊本体，不含窗口阴影留白）。用户拖右缘调整；
     /// 每次开始录音时从它的一半（不低于 160pt）起步，文字增长时再慢慢撑到该值。
+    /// 升级时会按 0.75 一次性缩放旧值，保证最长不超过上一版的四分之三。
     @Published var classicPanelWidth: Double {
         didSet { UserDefaults.standard.set(classicPanelWidth, forKey: Self.classicPanelWidthKey) }
     }
@@ -207,10 +208,10 @@ final class DictationSettings: ObservableObject {
     static let streamingChunkPresets: [Double] = [1.0, 1.2, 1.5]
     static let defaultStreamingChunkSeconds: Double = 1.2
     /// 经典横版胶囊「最大宽度」的默认值与合法范围（单位 pt，不含阴影留白）。
-    /// 整体宽度较初版缩小五分之一；下限与起始宽度一致（160）：拖到最窄时就是一条
-    /// 不再增长的 160pt 胶囊。
-    static let defaultClassicPanelWidth: Double = 320
-    static let classicPanelWidthRange: ClosedRange<Double> = 160...416
+    /// 最大宽度在上一版基础上再缩小四分之一（320→240，上限 416→312）；下限与起始
+    /// 宽度保持一致（160）：拖到最窄时就是一条不再增长的 160pt 胶囊。
+    static let defaultClassicPanelWidth: Double = 240
+    static let classicPanelWidthRange: ClosedRange<Double> = 160...312
     /// 波形敏感度的合法范围与取值步长。
     static let waveformSensitivityRange: ClosedRange<Double> = 0.1...1.0
     static let waveformSensitivityStep: Double = 0.1
@@ -231,6 +232,7 @@ final class DictationSettings: ObservableObject {
     private static let streamingChunkKey = "dictation.streaming.chunk"
     private static let panelStyleKey = "dictation.panel.style"
     private static let classicPanelWidthKey = "dictation.panel.classicWidth"
+    private static let classicPanelWidthMigratedKey = "dictation.panel.classicWidthMigrated"
     private static let maxSegmentExtendedKey = "dictation.maxSegmentExtended60"
     private static let activeOpacityKey = "dictation.activeOpacity"
     private static let waveformWidthKey = "dictation.waveform.width"
@@ -279,6 +281,7 @@ final class DictationSettings: ObservableObject {
         preventIdleLockWhileRecording = def.object(forKey: Self.preventIdleLockKey) as? Bool ?? true
         migrateHotkeyIfNeeded()
         migrateMaxSegmentIfNeeded()
+        migrateClassicPanelWidthIfNeeded()
         snapPresetSelections()
     }
 
@@ -291,6 +294,19 @@ final class DictationSettings: ObservableObject {
         if maxSegmentSeconds < 60 {
             maxSegmentSeconds = 60
         }
+    }
+
+    /// 经典条最大宽度再缩减四分之一：一次性把已保存的旧值按 0.75 缩放，
+    /// 避免升级后仍沿用旧值，最长看起来和上一版一样宽。
+    private func migrateClassicPanelWidthIfNeeded() {
+        let def = UserDefaults.standard
+        guard !def.bool(forKey: Self.classicPanelWidthMigratedKey) else { return }
+        def.set(true, forKey: Self.classicPanelWidthMigratedKey)
+        guard let stored = def.object(forKey: Self.classicPanelWidthKey) as? Double else { return }
+        let scaled = Self.clampClassicPanelWidth(stored * 0.75)
+        classicPanelWidth = scaled
+        // 初始化期间属性观察器不会触发，这里显式写回，避免下次启动又读回旧值。
+        def.set(scaled, forKey: Self.classicPanelWidthKey)
     }
 
     /// 快捷键固定为 ⌘D：旧版本存过的其它预设不再保留，版本号提升到 5 后统一重置。
@@ -314,7 +330,7 @@ final class DictationSettings: ObservableObject {
         presets.min { abs($0 - value) < abs($1 - value) } ?? value
     }
 
-    /// 把经典条最大宽度吸附到 160…416 内。
+    /// 把经典条最大宽度吸附到 160…312 内。
     static func clampClassicPanelWidth(_ value: Double) -> Double {
         min(classicPanelWidthRange.upperBound, max(classicPanelWidthRange.lowerBound, value))
     }

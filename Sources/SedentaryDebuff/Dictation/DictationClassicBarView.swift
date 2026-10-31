@@ -19,7 +19,7 @@ enum DictationClassicBarMetrics {
     static let fitFudge: CGFloat = 2
     /// 会话起始宽度：最大宽度的一半，且不小于 160pt。
     static let initialMinWidth: CGFloat = 160
-    /// 「最大宽度」= 用户拖右缘设定的值，默认 320，范围 160…416。
+    /// 「最大宽度」= 用户拖右缘设定的值，默认 240，范围 160…312。
     static var defaultMaxWidth: CGFloat { CGFloat(DictationSettings.defaultClassicPanelWidth) }
     static var minMaxWidth: CGFloat { CGFloat(DictationSettings.classicPanelWidthRange.lowerBound) }
     static var maxMaxWidth: CGFloat { CGFloat(DictationSettings.classicPanelWidthRange.upperBound) }
