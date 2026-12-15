@@ -128,12 +128,10 @@ final class DictationWaveformPanel {
         applyReveal(animated: true)
     }
 
-    /// 展开条件：激活中；玻璃风格在转写/清整理收尾时也保持展开（进度条要看得见）；
-    /// 经典条转译阶段不显示 loading，但清整理阶段的「整理中」进度需要可见，因此也保持展开。
+    /// 展开条件：激活中；两种风格在转写/清整理收尾时都保持展开（进度条要看得见）。
     private var shouldReveal: Bool {
         viewState.isActive
-            || (currentStyle == .glass && viewState.showsLoading)
-            || (currentStyle == .classic && viewState.isCleaning)
+            || viewState.showsLoading
     }
 
     /// 是否显示文本区（固定高度）：有缓冲文本、保留空态占位，或本次会话已经出现过文字
@@ -292,7 +290,7 @@ final class DictationWaveformPanel {
     /// 宽度开始随文字增长撑到最大值；手动拖过则保持用户选的宽度到本轮结束。
     private func setClassicWidthNeeded(_ needed: CGFloat) {
         guard currentStyle == .classic else { return }
-        // 清整理覆盖层期间冻结宽度：提交收尾会清空/替换缓冲，不能因此让框体缩窄。
+        // 清整理期间冻结宽度：提交收尾会清空/替换缓冲，不能因此让框体缩窄。
         guard !viewState.isCleaning else { return }
         lastClassicNeededWidth = needed
         guard classicManualWidth == nil else { return }

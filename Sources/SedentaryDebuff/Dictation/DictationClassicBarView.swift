@@ -46,10 +46,11 @@ struct DictationClassicBarView: View {
     /// 平滑撑到最大宽度。经典条不再使用固定宽度。
     var onWidthNeeded: ((CGFloat) -> Void)?
     @State private var tick = 0
-    /// 清整理阶段的覆盖层：转译阶段不再显示 loading，只有「整理中」才盖住文字。
-    @State private var showsCleaningOverlay = false
-    @State private var cleaningProgress: CGFloat = 0
-    @State private var cleaningIdleTicks = 0
+    /// 处理中（转译 / 清整理）的覆盖层：任一阶段进行中都用整块胶囊做进度填充并盖住文字，
+    /// 两阶段共用同一条进度曲线与迟滞开关，避免转译→清整理之间闪回文字。
+    @State private var showsLoadingOverlay = false
+    @State private var loadingProgress: CGFloat = 0
+    @State private var loadingIdleTicks = 0
     /// 上一次上报的所需宽度，避免每帧重复回调。
     @State private var lastReportedWidth: CGFloat = -1
 
@@ -59,10 +60,10 @@ struct DictationClassicBarView: View {
     private let standbyOpacity = 0.55
     private let activeBarColor = Color(red: 0.3, green: 0.92, blue: 0.6)
     private let standbyBarColor = Color(red: 0.72, green: 0.72, blue: 0.75)
-    /// 整理阶段的背景进度色：偏黑的深灰，不透明，避免左端胶囊圆角处透出底层玻璃造成色差。
-    private let cleaningFillColor = Color(red: 0.17, green: 0.18, blue: 0.20)
-    private let cleaningProgressCap: CGFloat = 0.96
-    private let cleaningTickInterval: Double = 0.033
+    /// 处理中阶段的背景进度色：偏黑的深灰，不透明，避免左端胶囊圆角处透出底层玻璃造成色差。
+    private let loadingFillColor = Color(red: 0.17, green: 0.18, blue: 0.20)
+    private let loadingProgressCap: CGFloat = 0.96
+    private let loadingTickInterval: Double = 0.033
     private let panelGlassTint = Color.black.opacity(0.6)
     private let borderGradient = LinearGradient(
         colors: [
@@ -79,9 +80,9 @@ struct DictationClassicBarView: View {
     var body: some View {
         ZStack {
             normalContent
-                .opacity(showsCleaningOverlay ? 0 : 1)
-            if showsCleaningOverlay {
-                cleaningContent
+                .opacity(showsLoadingOverlay ? 0 : 1)
+            if showsLoadingOverlay {
+                loadingContent
             }
         }
         // 宽度不再写死：窗口多宽，胶囊就铺满减去阴影留白后的内容区。
@@ -95,29 +96,28 @@ struct DictationClassicBarView: View {
         .shadow(color: .black.opacity(0.32), radius: 3, x: 0, y: 1)
         .padding(DictationClassicBarMetrics.shadowInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: state.isCleaning) { cleaning in
-            if cleaning {
-                // 每次进入清整理都从 0 起一条新的进度曲线；转译阶段的 loading 不再显示。
-                cleaningProgress = 0
-                cleaningIdleTicks = 0
-                showsCleaningOverlay = true
+        .onChange(of: state.showsLoading) { showing in
+            // 一旦进入处理（转译或清整理）立即显示覆盖层；不重置进度：
+            // 转译→清整理的交接由同一条曲线连续推进，迟滞收起时再归零。
+            if showing {
+                loadingIdleTicks = 0
+                showsLoadingOverlay = true
             }
         }
         .onAppear {
             state.revealedBufferText = bufferTargetText
-            if state.isCleaning {
-                cleaningProgress = 0
-                showsCleaningOverlay = true
+            if state.showsLoading {
+                loadingProgress = 0
+                showsLoadingOverlay = true
             }
             reportNeededWidth()
         }
         .onReceive(timer) { _ in
             advanceReveal()
-            updateCleaningPresentation()
+            updateLoadingPresentation()
             reportNeededWidth()
-            // 转译阶段不再有 loading 覆盖层，文字直接接在后面出现；
-            // 音柱/清整理进度只在对应阶段持续刷新。
-            guard state.isActive || state.isListening || state.isCleaning || showsCleaningOverlay || state.cutCountdown != nil else { return }
+            // 转译与清整理共用 loading 覆盖层；音柱/进度只在对应阶段持续刷新。
+            guard state.isActive || state.isListening || state.showsLoading || showsLoadingOverlay || state.cutCountdown != nil else { return }
             tick += 1
         }
     }
@@ -188,7 +188,7 @@ struct DictationClassicBarView: View {
     private var displayedText: String {
         let revealed = state.revealedBufferText.replacingOccurrences(of: "\n", with: " ")
         if !revealed.isEmpty { return revealed }
-        // 还没出字时给一个轻提示；经典条没有 loading 覆盖层，文字直接接在后面出现。
+        // 还没出字时给一个轻提示；处理中的 loading 由覆盖层承担。
         if state.isActive || state.isListening { return "正在聆听…" }
         return ""
     }
@@ -205,8 +205,9 @@ struct DictationClassicBarView: View {
     /// 回调，避免逐帧重复触发布局。
     private func reportNeededWidth() {
         // 清整理期间缓冲会被清空/替换，若继续按隐藏文字重算宽度，框体会在消失前
-        // 突然缩窄。覆盖层出现后到面板收起前一律冻结上一帧宽度。
-        guard !state.isCleaning, !showsCleaningOverlay else { return }
+        // 突然缩窄。清整理阶段与结束后短暂的收尾迟滞里冻结上一帧宽度；
+        // 转译阶段底层文字仍在逐字揭示，允许胶囊继续随文字撑宽。
+        guard !state.isCleaning, !(showsLoadingOverlay && !state.isTranscribing) else { return }
         let needed = DictationClassicBarMetrics.neededWidth(
             forTextWidth: Self.textWidth(displayedText)
         )
@@ -215,23 +216,23 @@ struct DictationClassicBarView: View {
         onWidthNeeded?(needed)
     }
 
-    // MARK: - 整理中
+    // MARK: - 处理中（转译 / 整理）
 
-    /// 只覆盖清整理阶段：转译阶段不显示 loading，文字直接实时出现；
-    /// 进入「整理中」后用整块胶囊背景做从左到右的进度填充。
-    private var cleaningContent: some View {
+    /// 覆盖转译与清整理两个阶段：用整块胶囊背景做从左到右的进度填充，
+    /// 中央文案按阶段切换为「转译中」/「整理中」。
+    private var loadingContent: some View {
         GeometryReader { geo in
             ZStack {
                 // 用矩形从最左侧开始铺满整条高度，左端圆角交给外层 Capsule 裁切。
                 // 这样填充色的左边缘与胶囊左边缘完全重合，不会露出浅色/异色的圆边。
                 Rectangle()
-                    .fill(cleaningFillColor)
+                    .fill(loadingFillColor)
                     .frame(
-                        width: max(0, geo.size.width * cleaningProgress),
+                        width: max(0, geo.size.width * loadingProgress),
                         height: geo.size.height
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                Text("整理中")
+                Text(state.isCleaning ? "整理中" : "转译中")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(.white.opacity(0.95))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -239,25 +240,34 @@ struct DictationClassicBarView: View {
         }
     }
 
-    private func updateCleaningPresentation() {
-        guard state.isCleaning else {
-            guard showsCleaningOverlay else { return }
-            cleaningIdleTicks += 1
-            if cleaningIdleTicks > 7 {
-                showsCleaningOverlay = false
-                cleaningProgress = 0
+    private func updateLoadingPresentation() {
+        guard state.showsLoading else {
+            guard showsLoadingOverlay else { return }
+            loadingIdleTicks += 1
+            if loadingIdleTicks > 7 {
+                showsLoadingOverlay = false
+                loadingProgress = 0
             }
             return
         }
-        cleaningIdleTicks = 0
-        showsCleaningOverlay = true
-        let total = max(0.8, state.cleaningEstimatedDuration)
+        loadingIdleTicks = 0
+        showsLoadingOverlay = true
+        let total: TimeInterval
+        if state.isCleaning {
+            total = max(0.8, state.cleaningEstimatedDuration)
+        } else {
+            // 整条流水线的预计耗时：启用清整理时给第二阶段预留约 1 秒固定开销，
+            // 保证转译→清整理交接时缓动速度稳定、观感是一条连续进度条。
+            var estimate = state.loadingEstimatedDuration
+            if state.cleanupFused { estimate += 1.0 }
+            total = max(0.6, estimate)
+        }
         let tau = max(0.45, total / 3.0)
-        let alpha = CGFloat(1 - exp(-cleaningTickInterval / tau))
+        let alpha = CGFloat(1 - exp(-loadingTickInterval / tau))
         let creep: CGFloat = 0.0006
-        cleaningProgress = min(
-            cleaningProgressCap,
-            cleaningProgress + max(creep, (cleaningProgressCap - cleaningProgress) * alpha)
+        loadingProgress = min(
+            loadingProgressCap,
+            loadingProgress + max(creep, (loadingProgressCap - loadingProgress) * alpha)
         )
     }
 
