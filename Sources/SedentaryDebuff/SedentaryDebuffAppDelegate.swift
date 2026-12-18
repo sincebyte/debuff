@@ -9,6 +9,17 @@ final class SedentaryDebuffAppDelegate: NSObject, NSApplicationDelegate {
     private var appState: DebuffAppState?
 
     static func main() {
+        // 单实例保护：从不同路径（/Applications 与 dist/）同时启动时，两个进程会注册同一组
+        // 全局快捷键并共享麦克风与剪贴板，导致每次转写/提交都重复执行、粘贴两次。
+        if let bundleID = Bundle.main.bundleIdentifier {
+            let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .filter { $0.processIdentifier != getpid() }
+            if let existing = others.first {
+                CrashLog.write("[\(Date())] 检测到已有实例在运行（pid=\(existing.processIdentifier)），本次启动退出\n")
+                existing.activate(options: [])
+                return
+            }
+        }
         let app = NSApplication.shared
         let delegate = SedentaryDebuffAppDelegate()
         app.delegate = delegate
